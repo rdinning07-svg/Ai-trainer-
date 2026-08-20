@@ -1,0 +1,138 @@
+// Personal Trainer Agent — data model.
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// A person chatting with the bot. Keyed by their Telegram user id so we can map
+// every incoming message straight to their record.
+model User {
+  id         String  @id @default(cuid())
+  telegramId BigInt  @unique
+  firstName  String?
+  username   String?
+
+  // Coaching context the agent uses to personalise advice.
+  goal               String? // free text, e.g. "build muscle", "lose fat", "run a 5k"
+  weightKg           Float?
+  heightCm           Float?
+  dailyCalorieTarget Int?
+  timezone           String  @default("Europe/London")
+
+  // Nudge preferences.
+  reminderEnabled Boolean   @default(true)
+  reminderHour    Int? // local hour (0–23) to send the daily motivation nudge
+  lastNudgeAt     DateTime? // guards against sending two daily nudges in one day
+
+  createdAt DateTime @default(now())
+
+  workouts    Workout[]
+  foodLogs    FoodLog[]
+  moodEntries MoodEntry[]
+  reminders   Reminder[]
+  messages    Message[]
+}
+
+// One training session.
+model Workout {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  performedAt DateTime @default(now())
+  title       String? // "Push day", "Leg day", "Morning run"
+  type        String   @default("strength") // strength | cardio | mobility | other
+  durationMin Int?
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  exercises Exercise[]
+
+  @@index([userId, performedAt])
+}
+
+// An exercise within a workout (e.g. "Bench press").
+model Exercise {
+  id        String  @id @default(cuid())
+  workoutId String
+  workout   Workout @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  name      String
+  order     Int     @default(0)
+
+  sets SetLog[]
+}
+
+// A single set of an exercise. Covers both strength (reps/weight) and cardio
+// (distance/duration) so one table serves every workout type.
+model SetLog {
+  id          String   @id @default(cuid())
+  exerciseId  String
+  exercise    Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  order       Int      @default(0)
+  reps        Int?
+  weightKg    Float?
+  distanceKm  Float?
+  durationSec Int?
+  rpe         Float? // rate of perceived exertion, 1–10
+}
+
+// A logged meal / food item, with best-effort macro estimates.
+model FoodLog {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eatenAt     DateTime @default(now())
+  description String
+  meal        String? // breakfast | lunch | dinner | snack
+  calories    Int?
+  proteinG    Float?
+  carbsG      Float?
+  fatG        Float?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, eatenAt])
+}
+
+// A mood / diary entry. `text` is often a transcribed voice note.
+model MoodEntry {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordedAt DateTime @default(now())
+  score      Int? // self-reported mood, 1–10
+  text       String
+  tags       String[] // e.g. ["tired", "motivated", "sore"]
+  createdAt  DateTime @default(now())
+
+  @@index([userId, recordedAt])
+}
+
+// A one-off scheduled reminder the agent sets on the user's behalf.
+model Reminder {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  remindAt  DateTime
+  message   String
+  sent      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, sent, remindAt])
+}
+
+// Rolling conversation history, so the agent has short-term memory.
+model Message {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String // user | assistant
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
